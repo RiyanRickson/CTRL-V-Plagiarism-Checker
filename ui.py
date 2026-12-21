@@ -1,5 +1,4 @@
 
-
 import streamlit as st
 
 from config import (
@@ -118,6 +117,7 @@ def upload_pair(label, file_types, key):
     col1, col2 = st.columns(2)
 
     with col1:
+
         file_a = st.file_uploader(
             f"{label} A",
             type=file_types,
@@ -125,6 +125,7 @@ def upload_pair(label, file_types, key):
         )
 
     with col2:
+
         file_b = st.file_uploader(
             f"{label} B",
             type=file_types,
@@ -168,15 +169,23 @@ def show_text_results(result):
     c1, c2 = st.columns(2)
 
     with c1:
-        metric("A's vocabulary also in B", result["coverage_a"])
+        metric(
+            "A's vocabulary also in B",
+            result["coverage_a"]
+        )
 
     with c2:
-        metric("B's vocabulary also in A", result["coverage_b"])
+        metric(
+            "B's vocabulary also in A",
+            result["coverage_b"]
+        )
 
     st.subheader("Matching passages")
 
     if not result["passages"]:
-        st.info("No sufficiently close sentence pairs found.")
+        st.info(
+            "No sufficiently close sentence pairs found."
+        )
 
     for index, pair in enumerate(result["passages"], 1):
 
@@ -215,7 +224,9 @@ def render_app():
 
     st.markdown("---")
 
+    # ========================================================
     # PDF COMPARISON
+    # ========================================================
 
     if mode == "PDF":
 
@@ -239,34 +250,43 @@ def render_app():
         ):
 
             if not lexical:
-                st.warning("Enable lexical similarity first.")
+
+                st.warning(
+                    "Enable lexical similarity first."
+                )
 
             else:
 
-                with st.spinner("Extracting and comparing PDF text..."):
+                with st.spinner(
+                    "Extracting and comparing PDF text..."
+                ):
 
                     try:
 
                         text_a = extract_pdf_text(file_a)
                         text_b = extract_pdf_text(file_b)
 
-                        result = compare_texts(text_a, text_b)
+                        result = compare_texts(
+                            text_a,
+                            text_b
+                        )
 
                         show_text_results(result)
 
                     except Exception as exc:
                         st.error(str(exc))
 
+    # ========================================================
     # IMAGE COMPARISON
+    # ========================================================
 
     elif mode == "Image":
 
         st.subheader("Image comparison")
 
         st.caption(
-    "Supported: WAV, MP3, M4A, FLAC, OGG, AAC and MP4. "
-    "For MP4, only the audio track is extracted; video is ignored."
-)
+            "Supported formats: PNG, JPG, JPEG and WEBP."
+        )
 
         file_a, file_b = upload_pair(
             "Image",
@@ -315,11 +335,8 @@ def render_app():
                         )
 
                     if background:
-
                         c1, c2, c3 = st.columns(3)
-
                     else:
-
                         c1, c2 = st.columns(2)
 
                     with c1:
@@ -330,11 +347,12 @@ def render_app():
 
                     with c2:
                         metric(
-                            "Pixel similarity",
+                            "Local visual similarity",
                             result["pixel"]
                         )
 
                     if background:
+
                         with c3:
                             metric(
                                 "Border-background estimate",
@@ -342,23 +360,26 @@ def render_app():
                             )
 
                     st.caption(
-                        "Image comparison is sensitive to cropping, "
-                        "rotation, resizing and lighting. The background "
-                        "estimate uses border colours, not object segmentation."
+                        "Image comparison is a perceptual heuristic. "
+                        "It can be affected by cropping, rotation, "
+                        "resizing and lighting. Background estimation "
+                        "uses border colours, not object segmentation."
                     )
 
                 except Exception as exc:
                     st.error(str(exc))
 
+    # ========================================================
     # AUDIO COMPARISON
+    # ========================================================
 
     else:
 
         st.subheader("Audio comparison")
 
         st.caption(
-            "Accepted formats: WAV, MP3, M4A, FLAC, OGG and AAC. "
-            "Video is not supported."
+            "Supported: WAV, MP3, M4A, FLAC, OGG, AAC and MP4. "
+            "For MP4, only the audio track is extracted; video is ignored."
         )
 
         file_a, file_b = upload_pair(
@@ -385,7 +406,9 @@ def render_app():
 
             if not lexical and not bgm:
 
-                st.warning("Enable at least one comparison option.")
+                st.warning(
+                    "Enable at least one comparison option."
+                )
 
             else:
 
@@ -402,7 +425,9 @@ def render_app():
                                 file_b
                             )
 
-                        st.subheader("Acoustic profile comparison")
+                        st.subheader(
+                            "Acoustic profile comparison"
+                        )
 
                         c1, c2, c3 = st.columns(3)
 
@@ -440,12 +465,21 @@ def render_app():
                             sr_a, audio_a = decode_audio(file_a)
                             sr_b, audio_b = decode_audio(file_b)
 
-                            text_a = transcribe_audio(sr_a, audio_a)
-                            text_b = transcribe_audio(sr_b, audio_b)
+                            text_a = transcribe_audio(
+                                sr_a,
+                                audio_a
+                            )
+
+                            text_b = transcribe_audio(
+                                sr_b,
+                                audio_b
+                            )
 
                         st.subheader("Speech transcription")
 
-                        with st.expander("View extracted speech"):
+                        with st.expander(
+                            "View extracted speech"
+                        ):
 
                             st.markdown("**File A**")
                             st.write(text_a)
