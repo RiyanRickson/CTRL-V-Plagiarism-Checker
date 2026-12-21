@@ -1,5 +1,4 @@
 
-
 import os
 import subprocess
 import tempfile
@@ -22,15 +21,15 @@ def extract_pdf_text(uploaded_file):
 
     try:
         with fitz.open(stream=data, filetype="pdf") as document:
-            pages = [
+            text = "\n".join(
                 page.get_text("text")
                 for page in document
-            ]
-
-        text = "\n".join(pages).strip()
+            ).strip()
 
     except Exception as exc:
-        raise ValueError(f"Could not read PDF: {exc}")
+        raise ValueError(
+            f"Could not read PDF: {exc}"
+        ) from exc
 
     if not text:
         raise ValueError(
@@ -44,7 +43,9 @@ def load_image(uploaded_file):
 
     try:
         image = Image.open(uploaded_file)
+
         image = ImageOps.exif_transpose(image)
+
         image.load()
 
         return image.convert("RGB")
@@ -52,7 +53,7 @@ def load_image(uploaded_file):
     except Exception as exc:
         raise ValueError(
             f"Could not open image. Try PNG, JPG or WEBP. {exc}"
-        )
+        ) from exc
 
 
 def decode_audio(uploaded_file):
@@ -61,15 +62,27 @@ def decode_audio(uploaded_file):
 
     if which("ffmpeg") is None:
         raise RuntimeError(
-            "FFmpeg is missing. Install it using the Colab setup instructions."
+            "FFmpeg is missing. Install it using packages.txt."
         )
 
-    suffix = Path(uploaded_file.name).suffix.lower() or ".audio"
+    suffix = Path(
+        getattr(uploaded_file, "name", "audio.wav")
+    ).suffix.lower()
+
+    if not suffix:
+        suffix = ".audio"
 
     with tempfile.TemporaryDirectory() as temp_dir:
 
-        source = os.path.join(temp_dir, "source" + suffix)
-        target = os.path.join(temp_dir, "decoded.wav")
+        source = os.path.join(
+            temp_dir,
+            "source" + suffix
+        )
+
+        target = os.path.join(
+            temp_dir,
+            "decoded.wav"
+        )
 
         with open(source, "wb") as file:
             file.write(uploaded_file.getvalue())
@@ -95,8 +108,14 @@ def decode_audio(uploaded_file):
         )
 
         if result.returncode != 0 or not os.path.exists(target):
+
+            detail = (
+                result.stderr or "No audio stream was found."
+            )[-1000:]
+
             raise ValueError(
-                "Audio decoding failed: " + result.stderr[-1000:]
+                "Audio decoding failed. The file may be invalid "
+                "or contain no audio track. " + detail
             )
 
         import scipy.io.wavfile as wavfile
@@ -107,10 +126,14 @@ def decode_audio(uploaded_file):
         audio = audio.mean(axis=1)
 
     if np.issubdtype(audio.dtype, np.integer):
+
+        info = np.iinfo(audio.dtype)
+
         max_value = max(
-            abs(np.iinfo(audio.dtype).min),
-            np.iinfo(audio.dtype).max
+            abs(info.min),
+            info.max
         )
+
         audio = audio.astype(np.float32) / float(max_value)
 
     else:
@@ -140,7 +163,7 @@ def transcribe_audio(sample_rate, audio):
 
     model = load_whisper_model()
 
-    segments, info = model.transcribe(
+    segments, _ = model.transcribe(
         audio,
         vad_filter=True
     )
@@ -151,6 +174,8 @@ def transcribe_audio(sample_rate, audio):
     ).strip()
 
     if not text:
-        raise ValueError("No speech detected in the audio.")
+        raise ValueError(
+            "No speech detected in the audio."
+        )
 
     return text
