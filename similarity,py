@@ -1,5 +1,6 @@
 
 import re
+
 from difflib import SequenceMatcher
 
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -7,67 +8,105 @@ from sklearn.metrics.pairwise import cosine_similarity
 
 
 def tokenize(text):
-    return re.findall(r"\b\w+\b", text.lower())
+
+    return re.findall(
+        r"\b\w+\b",
+        text.lower()
+    )
 
 
 def split_sentences(text):
-    sentences = re.split(r"(?<=[.!?])\s+", text.strip())
-    return [s.strip() for s in sentences if s.strip()]
+
+    return [
+        sentence.strip()
+        for sentence in re.split(
+            r"(?<=[.!?])\s+",
+            text.strip()
+        )
+        if sentence.strip()
+    ]
 
 
 def compare_texts(text_a, text_b):
 
-    if not text_a or not text_b:
-        raise ValueError("Both files must contain readable text.")
+    if not isinstance(text_a, str) or not isinstance(text_b, str):
+        raise TypeError(
+            "Text comparison expects two strings."
+        )
+
+    if not text_a.strip() or not text_b.strip():
+        raise ValueError(
+            "Both files must contain readable text."
+        )
 
     words_a = tokenize(text_a)
     words_b = tokenize(text_b)
 
     if not words_a or not words_b:
-        raise ValueError("No usable words were found in one of the files.")
+        raise ValueError(
+            "No usable words were found in one of the files."
+        )
 
-    # Lexical similarity: compares the ordered word sequences.
-    score = SequenceMatcher(
+    # Lexical similarity
+
+    lexical = SequenceMatcher(
         None,
         words_a,
         words_b,
         autojunk=False
     ).ratio() * 100
 
-    # TF-IDF similarity: compares word and two-word phrase importance.
+    # TF-IDF similarity
+
     try:
+
         vectorizer = TfidfVectorizer(
             ngram_range=(1, 2),
             token_pattern=r"(?u)\b\w+\b"
         )
 
-        vectors = vectorizer.fit_transform([text_a, text_b])
+        vectors = vectorizer.fit_transform([
+            text_a,
+            text_b
+        ])
 
-        tfidf = cosine_similarity(
-            vectors[0:1],
-            vectors[1:2]
-        )[0][0] * 100
+        tfidf = (
+            cosine_similarity(
+                vectors[0:1],
+                vectors[1:2]
+            )[0][0] * 100
+        )
 
     except ValueError:
         tfidf = 0.0
 
-    # Unique-word overlap.
+    # Unique-word overlap
+
     unique_a = set(words_a)
     unique_b = set(words_b)
 
-    intersection = unique_a & unique_b
+    common = unique_a & unique_b
     union = unique_a | unique_b
 
     jaccard = (
-        len(intersection) / len(union) * 100
+        len(common) / len(union) * 100
         if union else 0.0
     )
 
-    # Directional vocabulary coverage.
-    coverage_a = len(intersection) / len(unique_a) * 100
-    coverage_b = len(intersection) / len(unique_b) * 100
+    # Directional vocabulary coverage
 
-    # Find similar sentence pairs.
+    coverage_a = (
+        len(common) / len(unique_a) * 100
+        if unique_a else 0.0
+    )
+
+    coverage_b = (
+        len(common) / len(unique_b) * 100
+        if unique_b else 0.0
+    )
+
+    # Matching passages
+
     sentences_a = split_sentences(text_a)
     sentences_b = split_sentences(text_b)
 
@@ -76,34 +115,39 @@ def compare_texts(text_a, text_b):
     if sentences_a and sentences_b:
 
         try:
-            passage_vectorizer = TfidfVectorizer(
+
+            sentence_vectorizer = TfidfVectorizer(
                 ngram_range=(1, 2),
                 token_pattern=r"(?u)\b\w+\b"
             )
 
-            sentence_vectors = passage_vectorizer.fit_transform(
+            matrix = sentence_vectorizer.fit_transform(
                 sentences_a + sentences_b
             )
 
-            count_a = len(sentences_a)
+            split_at = len(sentences_a)
 
-            similarities = cosine_similarity(
-                sentence_vectors[:count_a],
-                sentence_vectors[count_a:]
+            scores = cosine_similarity(
+                matrix[:split_at],
+                matrix[split_at:]
             )
 
             candidates = []
 
-            for i in range(len(sentences_a)):
-                for j in range(len(sentences_b)):
+            for i, sentence_a in enumerate(sentences_a):
 
-                    similarity = float(similarities[i, j] * 100)
+                for j, sentence_b in enumerate(sentences_b):
+
+                    similarity = float(
+                        scores[i, j] * 100
+                    )
 
                     if similarity >= 35:
+
                         candidates.append({
                             "similarity": round(similarity, 2),
-                            "a": sentences_a[i],
-                            "b": sentences_b[j]
+                            "a": sentence_a,
+                            "b": sentence_b
                         })
 
             candidates.sort(
@@ -117,7 +161,7 @@ def compare_texts(text_a, text_b):
             passages = []
 
     return {
-        "score": round(float(score), 2),
+        "score": round(float(lexical), 2),
         "tfidf": round(float(tfidf), 2),
         "jaccard": round(float(jaccard), 2),
         "coverage_a": round(float(coverage_a), 2),
