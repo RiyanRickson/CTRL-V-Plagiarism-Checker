@@ -1,164 +1,104 @@
-
 import re
 from difflib import SequenceMatcher
 
+import numpy as np
+from PIL import Image, ImageFilter
+from scipy.fft import dctn
+from scipy.signal import stft
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
-
-def tokenize(text):
-    """Convert text into lowercase word tokens."""
-    return re.findall(r"\b\w+\b", str(text).lower())
+WORD = r"[^\s!-/:-@\[-`{-~।“”‘’—–•…]+"
 
 
-def split_sentences(text):
-    """Split text into sentences."""
-    sentences = re.split(r"(?<=[.!?])\s+", str(text))
-    return [s.strip() for s in sentences if s.strip()]
+def tokens(text):
+    return re.findall(WORD, text.lower())
 
 
-def compare_texts(text_a, text_b):
-    """
-    Compare two texts and return similarity metrics
-    in the exact structure expected by ui.py.
-    """
+def words(a, b):
+    x, y = tokens(a), tokens(b)
+    if not x or not y:
+        return None
+    vec = TfidfVectorizer(tokenizer=tokens, token_pattern=None, ngram_range=(1, 2))
+    m = vec.fit_transform([a, b])
+    tfidf = cosine_similarity(m[0], m[1])[0, 0]
+    jaccard = len(set(x) & set(y)) / len(set(x) | set(y))
+    # capped so very long documents stay responsive
+    order = SequenceMatcher(None, x[:20000], y[:20000], autojunk=False).ratio()
+    return float(min(100, 100 * (tfidf + jaccard + order) / 3))
 
-    text_a = str(text_a or "").strip()
-    text_b = str(text_b or "").strip()
 
-    if not text_a or not text_b:
-        raise ValueError(
-            "Both files must contain readable text."
-        )
+def corr(a, b):
+    if np.allclose(a, b):
+        return 1.0
+    a, b = a - a.mean(), b - b.mean()
+    n = np.linalg.norm(a) * np.linalg.norm(b)
+    return float(np.clip(a @ b / n, 0, 1)) if n else 0.0
 
-    words_a = tokenize(text_a)
-    words_b = tokenize(text_b)
 
-    if not words_a or not words_b:
-        raise ValueError(
-            "Could not find readable words in both files."
-        )
+def histogram(pixels):
+    h, _ = np.histogramdd(pixels.reshape(-1, 3), bins=6, range=[(0, 256)] * 3)
+    return h / h.sum()
 
-    # 1. Lexical similarity
-    score = SequenceMatcher(
-        None,
-        words_a,
-        words_b
-    ).ratio() * 100
 
-    # 2. TF-IDF similarity
-    try:
-        vectorizer = TfidfVectorizer(
-            ngram_range=(1, 2),
-            stop_words="english"
-        )
+def border(img):
+    p = np.asarray(img.resize((100, 100)), dtype=float)
+    mask = np.ones((100, 100), bool)
+    mask[10:-10, 10:-10] = False
+    return p[mask]
 
-        tfidf_matrix = vectorizer.fit_transform(
-            [text_a, text_b]
-        )
 
-        tfidf = cosine_similarity(
-            tfidf_matrix[0:1],
-            tfidf_matrix[1:2]
-        )[0][0] * 100
+def phash(img):
+    g = np.asarray(img.convert("L").resize((32, 32)), dtype=float)
+    low = dctn(g, norm="ortho")[:8, :8].ravel()[1:]
+    return low > np.median(low)
 
-    except ValueError:
-        tfidf = 0.0
 
-    # 3. Unique-word overlap (Jaccard)
-    set_a = set(words_a)
-    set_b = set(words_b)
+def structure(a, b):
+    def match(p, q):
+        return max(0.0, 1 - 2 * np.mean(phash(p) != phash(q)))
 
-    union = set_a | set_b
-    intersection = set_a & set_b
+    def tiles(img):
+        s = img.resize((256, 256))
+        return [s.crop((i, j, i + 128, j + 128)) for i in (0, 128) for j in (0, 128)]
 
-    jaccard = (
-        len(intersection) / len(union) * 100
-        if union else 0.0
-    )
+    def edges(img):
+        e = img.convert("L").resize((128, 128)).filter(ImageFilter.FIND_EDGES)
+        return np.asarray(e, dtype=float)[1:-1, 1:-1].ravel()
 
-    # 4. Directional vocabulary coverage
-    coverage_a = (
-        len(intersection) / len(set_a) * 100
-        if set_a else 0.0
-    )
+    local = np.mean([match(p, q) for p, q in zip(tiles(a), tiles(b))])
+    return 100 * float(np.mean([match(a, b), local, corr(edges(a), edges(b))]))
 
-    coverage_b = (
-        len(intersection) / len(set_b) * 100
-        if set_b else 0.0
-    )
 
-    # 5. Matching sentence pairs
-    sentences_a = split_sentences(text_a)
-    sentences_b = split_sentences(text_b)
+def images(a, b, use_bg, use_col):
+    factors = {}
+    if use_bg:
+        p, q = border(a), border(b)
+        overlap = np.minimum(histogram(p), histogram(q)).sum()
+        gap = np.linalg.norm(p.mean(0) - q.mean(0)) / (255 * 3 ** 0.5)
+        factors["Background"] = float(min(100, 50 * (overlap + 1 - gap)))
+    if use_col:
+        p, q = (np.asarray(i.resize((128, 128))) for i in (a, b))
+        factors["Colour scheme"] = float(min(100, 100 * np.minimum(histogram(p), histogram(q)).sum()))
+    overall = structure(a, b)
+    if factors:
+        overall = (overall + np.mean(list(factors.values()))) / 2
+    return float(overall), factors
 
-    passages = []
 
-    if sentences_a and sentences_b:
-        try:
-            sentence_vectorizer = TfidfVectorizer(
-                ngram_range=(1, 2),
-                stop_words="english"
-            )
+def profiles(x):
+    freq, _, z = stft(x, fs=16000, nperseg=1024)
+    mag = np.abs(z)
+    spectrum = mag.mean(axis=1)
+    band = (freq >= 55) & (freq <= 2000)
+    notes = np.round(12 * np.log2(freq[band] / 440)).astype(int) % 12
+    chroma = np.bincount(notes, weights=spectrum[band], minlength=12)
+    loud = np.sqrt((mag ** 2).sum(axis=0))
+    envelope = np.interp(np.linspace(0, 1, 200), np.linspace(0, 1, len(loud)), loud)
+    return np.log1p(1000 * spectrum), chroma, envelope
 
-            sentence_matrix = sentence_vectorizer.fit_transform(
-                sentences_a + sentences_b
-            )
 
-            count_a = len(sentences_a)
-
-            similarities = cosine_similarity(
-                sentence_matrix[:count_a],
-                sentence_matrix[count_a:]
-            )
-
-            candidates = []
-
-            for i in range(len(sentences_a)):
-                for j in range(len(sentences_b)):
-                    similarity = float(
-                        similarities[i][j] * 100
-                    )
-
-                    if similarity >= 35:
-                        candidates.append({
-                            "similarity": round(similarity, 1),
-                            "a": sentences_a[i],
-                            "b": sentences_b[j]
-                        })
-
-            # Highest-scoring matches first
-            candidates.sort(
-                key=lambda item: item["similarity"],
-                reverse=True
-            )
-
-            # Keep only the five strongest matches
-            used_a = set()
-            used_b = set()
-
-            for pair in candidates:
-                if (
-                    pair["a"] not in used_a
-                    and pair["b"] not in used_b
-                ):
-                    passages.append(pair)
-                    used_a.add(pair["a"])
-                    used_b.add(pair["b"])
-
-                if len(passages) >= 5:
-                    break
-
-        except ValueError:
-            passages = []
-
-    return {
-        "score": round(score, 2),
-        "tfidf": round(float(tfidf), 2),
-        "jaccard": round(jaccard, 2),
-        "words_a": len(words_a),
-        "words_b": len(words_b),
-        "coverage_a": round(coverage_a, 2),
-        "coverage_b": round(coverage_b, 2),
-        "passages": passages
-    }
+def bgm(x, y):
+    (s1, c1, t1), (s2, c2, t2) = profiles(x), profiles(y)
+    spectral = (corr(s1, s2) + corr(c1, c2)) / 2
+    return 100 * (0.65 * spectral + 0.35 * corr(t1, t2))
